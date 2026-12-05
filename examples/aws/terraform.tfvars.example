@@ -1,0 +1,8 @@
+# Copy to terraform.tfvars. The token goes in the environment, never here:
+#   read -rs TF_VAR_piap_token && export TF_VAR_piap_token
+region         = "us-east-1"
+gpu            = false
+instance_type  = "m6i.xlarge"
+instance_count = 1
+# subnet_ids     = ["subnet-0123456789abcdef0"]
+# eks_cluster_name = "my-cluster"

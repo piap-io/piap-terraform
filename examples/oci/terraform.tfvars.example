@@ -1,0 +1,13 @@
+# Copy to terraform.tfvars. The token goes in the environment, never here:
+#   read -rs TF_VAR_piap_token && export TF_VAR_piap_token
+region         = "us-ashburn-1"
+tenancy_ocid   = "ocid1.tenancy.oc1..example"
+compartment_id = "ocid1.compartment.oc1..example"
+vault_id       = "ocid1.vault.oc1.iad.example"
+kms_key_id     = "ocid1.key.oc1.iad.example"
+gpu            = false
+shape          = "VM.Standard.E5.Flex"
+instance_count = 1
+# GPU:
+# gpu   = true
+# shape = "VM.GPU.A10.1"
