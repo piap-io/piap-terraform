@@ -55,28 +55,50 @@ terraform init
 terraform apply
 ```
 
-Uso como módulo desde otro repositorio:
+## Usar los módulos sin descargarlos
+
+No hace falta clonar este repositorio: en tu propio código de Terraform apunta `source` a GitHub con una versión fija (`ref`) y pasa solo las variables. `terraform init` baja el módulo por ti.
 
 ```hcl
-module "piap_gpu" {
-  source = "git::https://<tu-servidor-git>/piap-terraform.git//modules/aws?ref=v0.1.0"
+variable "piap_token" {
+  type      = string
+  sensitive = true
+}
 
+module "piap_node" {
+  source = "github.com/piap-io/piap-terraform//modules/aws?ref=v0.1.0"
+
+  region         = "us-east-1"
   name           = "gpu-nube"
   piap_token     = var.piap_token
   gpu            = true
   instance_type  = "g5.xlarge"
   instance_count = 2
-  subnet_ids     = ["subnet-0123456789abcdef0"]
+  subnet_ids     = ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"]
 
   node_env = {
     PIAP_MAX_MEMORY_PERCENT = "70"
     PIAP_DISK_GB            = "40"
-    PIAP_HOURS              = "20:00-08:00"
-    PIAP_DAYS               = "1-5"
-    TZ                      = "UTC"
+  }
+
+  eks = {
+    enabled        = true
+    cluster_name   = "mi-cluster"
+    instance_types = ["g5.2xlarge"]
+    node_count     = 2
+    replicas       = 2
+    storage_class  = "gp3"
   }
 }
 ```
+
+```bash
+read -rs TF_VAR_piap_token && export TF_VAR_piap_token
+terraform init
+terraform apply
+```
+
+Para otra nube cambia la ruta del módulo: `//modules/gcp`, `//modules/azure` u `//modules/oci` (sus variables están en la tabla de abajo y en `examples/<nube>/`). Para actualizar, sube el `ref` a una versión nueva y vuelve a correr `terraform init -upgrade`. Fija siempre una versión: no uses `main`.
 
 ## Variables comunes de los módulos de nube
 
