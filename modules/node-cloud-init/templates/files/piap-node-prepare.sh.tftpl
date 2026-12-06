@@ -1,0 +1,22 @@
+#!/bin/bash
+# Refreshes the token file, logs in to the piap registry and pulls the
+# image only when it is not present (avoids daily pull limits).
+set -euo pipefail
+IMAGE="$(cat /etc/piap/image)"
+umask 077
+TMP="$(mktemp /etc/piap/token.XXXXXX)"
+trap 'rm -f "$TMP"' EXIT
+/usr/local/sbin/piap-node-fetch-token | tr -d '\r\n' > "$TMP"
+if [ ! -s "$TMP" ]; then
+  echo "piap-node: empty token from the secret manager" >&2
+  exit 1
+fi
+chown 65532 "$TMP"
+chmod 0400 "$TMP"
+mv -f "$TMP" /etc/piap/token
+trap - EXIT
+docker login registry.piap.io -u token --password-stdin < /etc/piap/token
+docker image inspect "$IMAGE" > /dev/null 2>&1 || docker pull "$IMAGE"
+%{ if gpu ~}
+nvidia-smi > /dev/null
+%{ endif ~}

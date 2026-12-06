@@ -1,0 +1,22 @@
+#!/bin/bash
+# Same flags as the official docs (docker run). systemd replaces
+# --restart unless-stopped, so the container runs with --rm in the foreground.
+set -euo pipefail
+IMAGE="$(cat /etc/piap/image)"
+args=(
+  --rm --name piap-node
+  --stop-timeout 90
+  --read-only --tmpfs /tmp
+  --env-file /etc/piap/node.env
+  -v /etc/piap/token:/run/secrets/piap_token:ro
+  -v piap-data:/data
+  --health-cmd "piap-node health"
+  --health-interval 30s --health-timeout 5s --health-retries 3 --health-start-period 120s
+)
+%{ if gpu ~}
+args+=(--gpus all)
+%{ endif ~}
+%{ if publish_metrics_port ~}
+args+=(-p 127.0.0.1:9090:9090)
+%{ endif ~}
+exec /usr/bin/docker run "$${args[@]}" "$IMAGE"

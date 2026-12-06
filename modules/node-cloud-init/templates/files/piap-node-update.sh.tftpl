@@ -1,0 +1,14 @@
+#!/bin/bash
+# Usage: piap-node-update <tag>   (for example 0.2.0-cpu or 0.2.0-cuda)
+# Pulls the new tag and restarts the service; the graceful shutdown
+# returns in-flight requests to the network without penalty.
+set -euo pipefail
+if [ "$#" -ne 1 ]; then
+  echo "usage: piap-node-update <tag>" >&2
+  exit 64
+fi
+NEW="${image_repository}:$1"
+docker login registry.piap.io -u token --password-stdin < /etc/piap/token
+docker pull "$NEW"
+printf '%s\n' "$NEW" > /etc/piap/image
+systemctl restart piap-node.service

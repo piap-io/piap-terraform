@@ -12,3 +12,8 @@ output "image" {
   description = "Full image reference the node runs."
   value       = local.image
 }
+
+output "files" {
+  description = "Files of the node service (path, permissions, content), the same ones cloud-init writes. Contains no secret."
+  value       = local.files
+}

@@ -16,127 +16,14 @@ apt:
       uri: https://ports.ubuntu.com/ubuntu-ports
 
 write_files:
-  - path: /etc/piap/image
+%{ for f in files ~}
+  - path: ${f.path}
     owner: root:root
-    permissions: "0644"
+    permissions: "${f.permissions}"
     content: |
-      ${image}
+      ${replace(indent(6, trimsuffix(f.content, "\n")), "/(?m)^ +$/", "")}
 
-  - path: /etc/piap/node.env
-    owner: root:root
-    permissions: "0644"
-    content: |
-      ${indent(6, env_file)}
-
-  - path: /usr/local/sbin/piap-node-fetch-token
-    owner: root:root
-    permissions: "0700"
-    content: |
-      #!/bin/bash
-      set -euo pipefail
-      ${indent(6, token_fetch_script)}
-
-  - path: /usr/local/sbin/piap-node-prepare
-    owner: root:root
-    permissions: "0700"
-    content: |
-      #!/bin/bash
-      # Refreshes the token file, logs in to the piap registry and pulls the
-      # image only when it is not present (avoids daily pull limits).
-      set -euo pipefail
-      IMAGE="$(cat /etc/piap/image)"
-      umask 077
-      TMP="$(mktemp /etc/piap/token.XXXXXX)"
-      trap 'rm -f "$TMP"' EXIT
-      /usr/local/sbin/piap-node-fetch-token | tr -d '\r\n' > "$TMP"
-      if [ ! -s "$TMP" ]; then
-        echo "piap-node: empty token from the secret manager" >&2
-        exit 1
-      fi
-      chown 65532 "$TMP"
-      chmod 0400 "$TMP"
-      mv -f "$TMP" /etc/piap/token
-      trap - EXIT
-      docker login registry.piap.io -u token --password-stdin < /etc/piap/token
-      docker image inspect "$IMAGE" > /dev/null 2>&1 || docker pull "$IMAGE"
-%{ if gpu ~}
-      nvidia-smi > /dev/null
-%{ endif ~}
-
-  - path: /usr/local/sbin/piap-node-run
-    owner: root:root
-    permissions: "0700"
-    content: |
-      #!/bin/bash
-      # Same flags as the official docs (docker run). systemd replaces
-      # --restart unless-stopped, so the container runs with --rm in the foreground.
-      set -euo pipefail
-      IMAGE="$(cat /etc/piap/image)"
-      args=(
-        --rm --name piap-node
-        --stop-timeout 90
-        --read-only --tmpfs /tmp
-        --env-file /etc/piap/node.env
-        -v /etc/piap/token:/run/secrets/piap_token:ro
-        -v piap-data:/data
-        --health-cmd "piap-node health"
-        --health-interval 30s --health-timeout 5s --health-retries 3 --health-start-period 120s
-      )
-%{ if gpu ~}
-      args+=(--gpus all)
-%{ endif ~}
-%{ if publish_metrics_port ~}
-      args+=(-p 127.0.0.1:9090:9090)
-%{ endif ~}
-      exec /usr/bin/docker run "$${args[@]}" "$IMAGE"
-
-  - path: /usr/local/sbin/piap-node-update
-    owner: root:root
-    permissions: "0700"
-    content: |
-      #!/bin/bash
-      # Usage: piap-node-update <tag>   (for example 0.2.0-cpu or 0.2.0-cuda)
-      # Pulls the new tag and restarts the service; the graceful shutdown
-      # returns in-flight requests to the network without penalty.
-      set -euo pipefail
-      if [ "$#" -ne 1 ]; then
-        echo "usage: piap-node-update <tag>" >&2
-        exit 64
-      fi
-      NEW="${image_repository}:$1"
-      docker login registry.piap.io -u token --password-stdin < /etc/piap/token
-      docker pull "$NEW"
-      printf '%s\n' "$NEW" > /etc/piap/image
-      systemctl restart piap-node.service
-
-  - path: /etc/systemd/system/piap-node.service
-    owner: root:root
-    permissions: "0644"
-    content: |
-      [Unit]
-      Description=piap node
-      Documentation=https://piap.io/developers
-      Wants=network-online.target
-      After=network-online.target docker.service
-      Requires=docker.service
-      StartLimitIntervalSec=0
-
-      [Service]
-      Type=simple
-      ExecStartPre=-/usr/bin/docker rm -f piap-node
-      ExecStartPre=/usr/local/sbin/piap-node-prepare
-      ExecStart=/usr/local/sbin/piap-node-run
-      ExecStop=/usr/bin/docker stop -t 90 piap-node
-      TimeoutStartSec=infinity
-      TimeoutStopSec=120
-      Restart=always
-      RestartSec=15
-      # Exit code 2 = invalid configuration, 3 = token rejected: restarting does not help.
-      RestartPreventExitStatus=2 3
-
-      [Install]
-      WantedBy=multi-user.target
-
+%{ endfor ~}
   - path: /usr/local/sbin/piap-node-bootstrap
     owner: root:root
     permissions: "0700"
