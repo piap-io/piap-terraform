@@ -1,0 +1,115 @@
+#!/bin/bash
+# Rendered by piap-terraform/modules/existing-hosts. Installs or updates the piap
+# node on an existing machine (Debian, Ubuntu or the RHEL family): Docker,
+# NVIDIA Container Toolkit with a GPU, the service files and the systemd unit.
+# Usage: install.sh <staging directory>. Runs as root.
+set -euo pipefail
+STAGE="$1"
+export DEBIAN_FRONTEND=noninteractive
+trap 'rm -rf "$STAGE"' EXIT
+
+. /etc/os-release
+case " $ID $${ID_LIKE:-} " in
+  *" debian "* | *" ubuntu "*) FAMILY=debian ;;
+  *" rhel "* | *" fedora "* | *" centos "*) FAMILY=rhel ;;
+  *)
+    echo "piap-node: $ID is not supported; use Debian, Ubuntu or the RHEL family (RHEL, Rocky, Alma)" >&2
+    exit 1
+    ;;
+esac
+
+timedatectl set-ntp true > /dev/null 2>&1 || true
+
+if ! command -v docker > /dev/null 2>&1; then
+  echo "piap-node: installing Docker"
+  if [ "$FAMILY" = debian ]; then
+    DIST=debian
+    case " $ID $${ID_LIKE:-} " in *" ubuntu "*) DIST=ubuntu ;; esac
+    CODENAME="$${UBUNTU_CODENAME:-$${VERSION_CODENAME:-}}"
+    apt-get update -q
+    apt-get install -y -q ca-certificates curl gnupg
+    install -m 0755 -d /etc/apt/keyrings
+    curl -fsSL "https://download.docker.com/linux/$DIST/gpg" -o /etc/apt/keyrings/docker.asc
+    chmod a+r /etc/apt/keyrings/docker.asc
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/$DIST $CODENAME stable" > /etc/apt/sources.list.d/docker.list
+    apt-get update -q
+    apt-get install -y -q docker-ce docker-ce-cli containerd.io
+  else
+    case "$ID" in rhel) DIST=rhel ;; fedora) DIST=fedora ;; *) DIST=centos ;; esac
+    curl -fsSL "https://download.docker.com/linux/$DIST/docker-ce.repo" -o /etc/yum.repos.d/docker-ce.repo
+    dnf install -y -q --allowerasing docker-ce docker-ce-cli containerd.io
+  fi
+fi
+systemctl enable --now docker.service
+
+%{ if gpu ~}
+if ! nvidia-smi > /dev/null 2>&1; then
+  echo "piap-node: GPU requested but nvidia-smi does not work; install the NVIDIA driver 531 or later and run again" >&2
+  exit 1
+fi
+if ! command -v nvidia-ctk > /dev/null 2>&1; then
+  echo "piap-node: installing NVIDIA Container Toolkit"
+  if [ "$FAMILY" = debian ]; then
+    apt-get install -y -q ca-certificates curl gnupg
+    curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey \
+      | gpg --dearmor --yes -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
+    curl -fsSL https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list \
+      | sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' \
+      > /etc/apt/sources.list.d/nvidia-container-toolkit.list
+    apt-get update -q
+    apt-get install -y -q nvidia-container-toolkit
+  else
+    curl -fsSL https://nvidia.github.io/libnvidia-container/stable/rpm/nvidia-container-toolkit.repo \
+      -o /etc/yum.repos.d/nvidia-container-toolkit.repo
+    dnf install -y -q nvidia-container-toolkit
+  fi
+fi
+if ! grep -q nvidia /etc/docker/daemon.json 2> /dev/null; then
+  nvidia-ctk runtime configure --runtime=docker
+  systemctl restart docker.service
+fi
+
+%{ endif ~}
+# Token: root-only source file; piap-node-prepare copies it for the container user on every start.
+install -d -m 0755 /etc/piap
+install -m 0400 -o root -g root "$STAGE/token" /etc/piap/token-source
+
+while read -r path mode content; do
+  [ -n "$path" ] || continue
+  install -d -m 0755 "$(dirname "$path")"
+  printf '%s' "$content" | base64 -d > "$path.new"
+  chmod "$mode" "$path.new"
+  chown root:root "$path.new"
+  mv -f "$path.new" "$path"
+done < "$STAGE/files"
+
+systemctl daemon-reload
+systemctl enable piap-node.service > /dev/null
+systemctl stop piap-node.service 2> /dev/null || true
+systemctl reset-failed piap-node.service 2> /dev/null || true
+SINCE="$(date '+%Y-%m-%d %H:%M:%S')"
+systemctl start --no-block piap-node.service
+R0="$(systemctl show -p NRestarts --value piap-node.service)"
+
+# Wait until the node runs (the first start downloads the image).
+for _ in $(seq 1 120); do
+  case "$(systemctl is-active piap-node.service || true)" in
+    active)
+      echo "piap-node: running on $(hostname)"
+      exit 0
+      ;;
+    failed)
+      journalctl -u piap-node.service --since "$SINCE" -n 30 --no-pager >&2 || true
+      echo "piap-node: the service failed on $(hostname)" >&2
+      exit 1
+      ;;
+  esac
+  # systemd keeps restarting a failing start; two restarts mean it will not fix itself (token, network, disk).
+  if [ "$(systemctl show -p NRestarts --value piap-node.service)" -ge $((R0 + 2)) ]; then
+    journalctl -u piap-node.service --since "$SINCE" -n 30 --no-pager >&2 || true
+    echo "piap-node: the service keeps restarting on $(hostname); see the log above" >&2
+    exit 1
+  fi
+  sleep 5
+done
+echo "piap-node: still starting on $(hostname) (downloading the image); check with: sudo systemctl status piap-node"

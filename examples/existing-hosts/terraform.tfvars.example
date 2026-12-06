@@ -1,0 +1,9 @@
+# Copy to terraform.tfvars. The token goes in the environment, never here:
+#   read -rs TF_VAR_piap_token && export TF_VAR_piap_token
+hosts = [
+  { name = "oficina-1", host = "192.168.1.20" },
+  { name = "oficina-2", host = "192.168.1.21", user = "admin", port = 2222 },
+]
+ssh_user             = "ubuntu"
+ssh_private_key_file = "~/.ssh/id_ed25519"
+gpu                  = false
